@@ -1,5 +1,41 @@
+# Dependențe (se instalează prin npm install folosind package-lock.json)
 node_modules/
+
+# Secrete și variabile de mediu (se livrează doar .env.example)
+.env
+.env.local
+.env.*.local
+
+# Baze de date locale SQLite (se generează la rulare / seed)
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
-.env
+*.sqlite3
+*.db
+*.db-journal
+
+# Build-uri de producție și cache
+dist/
+build/
+.vite/
+.vite-temp/
+
+# Rapoarte de testare și coverage (se generează la rularea testelor)
+coverage/
+.nyc_output/
+playwright-report/
+test-results/
+
+# Fișiere încărcate local la testare (atașamente cereri)
+uploads/
+
+# Jurnale (logs)
+logs/
+*.log
+npm-debug.log*
+
+# Fișiere de sistem și editoare
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

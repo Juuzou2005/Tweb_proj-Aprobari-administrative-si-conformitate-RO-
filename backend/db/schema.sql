@@ -14,15 +14,16 @@ CREATE TABLE IF NOT EXISTS requests (
     reviewer_id   INTEGER,
     title         TEXT NOT NULL,
     description   TEXT NOT NULL,
-    status        TEXT NOT NULL DEFAULT 'draft'
-                  CHECK (status IN (
-                      'draft',
-                      'submitted',
-                      'under_review',
-                      'needs_clarification',
-                      'approved',
-                      'rejected'
-                  )),
+    status TEXT NOT NULL DEFAULT 'draft'
+            CHECK (status IN (
+               'draft',
+                'submitted',
+                'under_review',
+                'needs_clarification',
+                'reviewed',
+                'validated',
+                'rejected'
+            )),
     submitted_at  TEXT,
     updated_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (applicant_id) REFERENCES users(id) ON DELETE RESTRICT,
