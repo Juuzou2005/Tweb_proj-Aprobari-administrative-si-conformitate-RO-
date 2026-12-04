@@ -7,17 +7,41 @@ const JWT_SECRET = process.env.JWT_SECRET || 'dev_secret_key_change_in_prod';
 // =====================================================================
 
 export function authenticateToken(req, res, next) {
-  // TODO (A): Extrage token-ul din header-ul Authorization ("Bearer <token>")
-  // Verifică-l cu jwt.verify(...) și salvează datele în req.user = { id, email, role }
-  // Dacă lipsește -> return res.status(401).json({ error: 'Token lipsă' })
-  // Dacă e invalid -> return res.status(403).json({ error: 'Token invalid' })
-  next();
+  const authHeader = req.headers['authorization'];
+  // Format așteptat: "Bearer <token>"
+  const token = authHeader && authHeader.startsWith('Bearer ')
+    ? authHeader.slice(7).trim()
+    : null;
+
+  if (!token) {
+    return res.status(401).json({ error: 'Token de autentificare lipsă.' });
+  }
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    req.user = {
+      id: decoded.id,
+      email: decoded.email,
+      role: decoded.role,
+    };
+    next();
+  } catch (err) {
+    return res.status(403).json({ error: 'Token invalid sau expirat.' });
+  }
 }
 
 export function requireRole(...allowedRoles) {
   return (req, res, next) => {
-    // TODO (A): Verifică dacă req.user.role se află în allowedRoles
-    // Dacă nu -> return res.status(403).json({ error: 'Acces interzis' })
+    if (!req.user) {
+      return res.status(401).json({ error: 'Utilizator neautentificat.' });
+    }
+
+    if (!allowedRoles.includes(req.user.role)) {
+      return res.status(403).json({
+        error: 'Acces interzis: nu aveți permisiunile necesare pentru această acțiune.',
+      });
+    }
+
     next();
   };
 }
