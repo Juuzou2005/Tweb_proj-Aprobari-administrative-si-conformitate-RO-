@@ -237,11 +237,47 @@ router.post('/:id/submit', requireRole('applicant'), async (req, res, next) => {
 // ZONA R: OPERAȚII ADMINISTRATOR (Repartizare & Validare finală)
 // =====================================================================
 
+router.get('/admin/reviewers', requireRole('admin'), async (req, res, next) => {
+  try {
+    const reviewers = await User.findAll({
+      where: { role: 'reviewer' }, attributes: ['id', 'full_name', 'email'], order: [['full_name', 'ASC']],
+    });
+    return res.status(200).json({ reviewers });
+  } catch (err) { next(err); }
+});
+
 // POST /api/requests/:id/assign (Tranziție: 'submitted' -> 'under_review')
 router.post('/:id/assign', requireRole('admin'), async (req, res, next) => {
   try {
-    // TODO (R): Repartizare evaluator
-    res.status(501).json({ message: 'TODO (R): Repartizare evaluator' });
+    const { reviewer_id } = req.body;
+    const reviewerId = Number(reviewer_id);
+    if (!Number.isInteger(reviewerId) || reviewerId < 1) {
+      return res.status(400).json({ error: 'Selectați un evaluator valid.' });
+    }
+    const [request, reviewer] = await Promise.all([
+      Request.findByPk(req.params.id),
+      User.findOne({ where: { id: reviewerId, role: 'reviewer' } }),
+    ]);
+    if (!request) return res.status(404).json({ error: 'Cererea nu a fost găsită.' });
+    if (request.status !== 'submitted') {
+      return res.status(400).json({ error: 'Doar cererile depuse pot fi repartizate.' });
+    }
+    if (!reviewer) return res.status(400).json({ error: 'Evaluatorul selectat nu există.' });
+
+    const assigned = await sequelize.transaction(async (t) => {
+      const now = new Date().toISOString();
+      request.reviewer_id = reviewer.id;
+      request.status = 'under_review';
+      request.updated_at = now;
+      await request.save({ transaction: t });
+      await AuditLog.create({
+        request_id: request.id, actor_id: req.user.id, old_status: 'submitted',
+        new_status: 'under_review',
+        details: `[SUCCESS][ASSIGN] Cererea a fost repartizată evaluatorului ${reviewer.full_name} (#${reviewer.id}).`,
+      }, { transaction: t });
+      return request;
+    });
+    return res.status(200).json({ request: assigned });
   } catch (err) {
     next(err);
   }
@@ -250,11 +286,45 @@ router.post('/:id/assign', requireRole('admin'), async (req, res, next) => {
 // POST /api/requests/:id/validate (Tranziție: 'reviewed' -> 'validated' / 'rejected')
 router.post('/:id/validate', requireRole('admin'), async (req, res, next) => {
   try {
-    // TODO (R): Verdict final administrator
-    res.status(501).json({ message: 'TODO (R): Validare finală' });
+    const { decision, details } = req.body;
+    const normalizedDetails = typeof details === 'string' ? details.trim() : '';
+    if (!['validated', 'rejected'].includes(decision)) {
+      return res.status(400).json({ error: 'Verdictul trebuie să fie validated sau rejected.' });
+    }
+    if (!normalizedDetails) return res.status(400).json({ error: 'Explicația verdictului final este obligatorie.' });
+    const request = await Request.findByPk(req.params.id);
+    if (!request) return res.status(404).json({ error: 'Cererea nu a fost găsită.' });
+    if (request.status !== 'reviewed') {
+      return res.status(400).json({ error: 'Doar cererile aprobate tehnic pot primi verdict final.' });
+    }
+    const finalized = await sequelize.transaction(async (t) => {
+      const oldStatus = request.status;
+      request.status = decision;
+      request.updated_at = new Date().toISOString();
+      await request.save({ transaction: t });
+      await AuditLog.create({
+        request_id: request.id, actor_id: req.user.id, old_status: oldStatus,
+        new_status: decision, details: `[SUCCESS][FINAL] ${normalizedDetails}`,
+      }, { transaction: t });
+      return request;
+    });
+    return res.status(200).json({ request: finalized });
   } catch (err) {
     next(err);
   }
+});
+
+// GET /api/requests/:id/attachments/:attachmentId (vizualizare document pentru administrare)
+router.get('/:id/attachments/:attachmentId', requireRole('admin'), async (req, res, next) => {
+  try {
+    const attachment = await Attachment.findOne({
+      where: { id: req.params.attachmentId, request_id: req.params.id },
+    });
+    if (!attachment) return res.status(404).json({ error: 'Atașamentul nu a fost găsit.' });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(attachment.name)}`);
+    return res.send(attachment.content);
+  } catch (err) { next(err); }
 });
 
 // =====================================================================

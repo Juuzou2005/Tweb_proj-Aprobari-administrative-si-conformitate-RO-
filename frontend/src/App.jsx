@@ -380,12 +380,124 @@ function ReviewerSection({ user }) {
 // =====================================================================
 // ZONA R: DASHBOARD ADMINISTRATOR & AUDIT (admin)
 // =====================================================================
-function AdminSection({ user }) {
-  // Codul lui R: repartizare cereri către corectori + jurnal audit / cronologie cerere (AUD)
+function AdminSection({ user, token }) {
+  const [requests, setRequests] = useState([]);
+  const [reviewers, setReviewers] = useState([]);
+  const [logs, setLogs] = useState([]);
+  const [assignments, setAssignments] = useState({});
+  const [decisions, setDecisions] = useState({});
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [loading, setLoading] = useState(true);
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+
+  const loadData = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [requestRes, reviewerRes, logRes] = await Promise.all([
+        fetch('/api/requests', { headers }), fetch('/api/requests/admin/reviewers', { headers }),
+        fetch('/api/audit', { headers }),
+      ]);
+      const [requestData, reviewerData, logData] = await Promise.all([
+        requestRes.json(), reviewerRes.json(), logRes.json(),
+      ]);
+      if (!requestRes.ok || !reviewerRes.ok || !logRes.ok) {
+        throw new Error(requestData.error || reviewerData.error || logData.error || 'Nu s-au putut încărca datele administratorului.');
+      }
+      setRequests(requestData.requests || []);
+      setReviewers(reviewerData.reviewers || []);
+      setLogs(logData.logs || []);
+    } catch (err) { setError(err.message); }
+    finally { setLoading(false); }
+  };
+
+  useEffect(() => { loadData(); }, [token]);
+
+  const performAction = async (id, path, body, message) => {
+    setError(''); setNotice('');
+    try {
+      const response = await fetch(`/api/requests/${id}/${path}`, {
+        method: 'POST', headers, body: JSON.stringify(body),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Operația nu a reușit.');
+      setNotice(message);
+      await loadData();
+    } catch (err) { setError(err.message); }
+  };
+
   return (
-    <div>
+    <div style={{ padding: 20, textAlign: 'left' }}>
       <h3>Panou Administrator — {user.full_name}</h3>
-      <p>Aici lucrează R (repartizare evaluatori + jurnal audit imutabil).</p>
+      <p>Repartizați cererile depuse, emiteți verdictul final și consultați jurnalul de audit.</p>
+      {error && <p role="alert" style={{ color: '#b00020', margin: '12px 0' }}>{error}</p>}
+      {notice && <p role="status" style={{ color: '#176b35', margin: '12px 0' }}>{notice}</p>}
+      {loading ? <p>Se încarcă datele...</p> : (
+        <>
+          <h4>Cererile ({requests.length})</h4>
+          {requests.length === 0 ? <p>Nu există cereri.</p> : (
+            <div style={{ overflowX: 'auto' }}>
+              <table border="1" cellPadding="8" style={{ borderCollapse: 'collapse', width: '100%' }}>
+                <thead><tr style={{ background: '#f4f4f4' }}>
+                  <th>ID / Titlu</th><th>Solicitant</th><th>Stare</th><th>Evaluator</th><th>Documente</th><th>Acțiune</th>
+                </tr></thead>
+                <tbody>{requests.filter((r) => ['submitted', 'under_review', 'reviewed', 'validated', 'rejected'].includes(r.status)).map((r) => (
+                  <tr key={r.id}>
+                    <td>#{r.id} — {r.title}<br /><small>{r.description}</small></td>
+                    <td>{r.applicant?.full_name || `#${r.applicant_id}`}</td>
+                    <td><strong>{r.status}</strong></td>
+                    <td>{r.reviewer?.full_name || '—'}</td>
+                    <td>{(r.attachments || []).map((a) => (
+                      <div key={a.id}><a href={`/api/requests/${r.id}/attachments/${a.id}`} target="_blank" rel="noreferrer" onClick={async (e) => {
+                        e.preventDefault();
+                        try {
+                          const response = await fetch(e.currentTarget.href, { headers: { Authorization: `Bearer ${token}` } });
+                          if (!response.ok) throw new Error('Documentul nu a putut fi deschis.');
+                          const blob = await response.blob(); const url = URL.createObjectURL(blob);
+                          window.open(url, '_blank', 'noopener,noreferrer'); setTimeout(() => URL.revokeObjectURL(url), 60000);
+                        } catch (err) { setError(err.message); }
+                      }}>{a.name}</a> ({a.file_size} B)</div>
+                    ))}</td>
+                    <td style={{ minWidth: 210 }}>
+                      {r.status === 'submitted' && <div>
+                        <select aria-label={`Evaluator pentru cererea ${r.id}`} value={assignments[r.id] || ''}
+                          onChange={(e) => setAssignments({ ...assignments, [r.id]: e.target.value })}>
+                          <option value="">Alege evaluator</option>
+                          {reviewers.map((rv) => <option key={rv.id} value={rv.id}>{rv.full_name}</option>)}
+                        </select>{' '}
+                        <button disabled={!assignments[r.id]} onClick={() => performAction(r.id, 'assign', { reviewer_id: assignments[r.id] }, `Cererea #${r.id} a fost repartizată.`)}>Repartizează</button>
+                      </div>}
+                      {r.status === 'reviewed' && <div>
+                        <select aria-label={`Verdict pentru cererea ${r.id}`} value={decisions[r.id]?.decision || ''}
+                          onChange={(e) => setDecisions({ ...decisions, [r.id]: { ...decisions[r.id], decision: e.target.value } })}>
+                          <option value="">Alege verdict</option><option value="validated">Validează</option><option value="rejected">Respinge</option>
+                        </select>
+                        <textarea aria-label={`Explicație verdict cererea ${r.id}`} placeholder="Explicație obligatorie" rows="2"
+                          value={decisions[r.id]?.details || ''} onChange={(e) => setDecisions({ ...decisions, [r.id]: { ...decisions[r.id], details: e.target.value } })} />
+                        <button disabled={!decisions[r.id]?.decision || !decisions[r.id]?.details?.trim()}
+                          onClick={() => performAction(r.id, 'validate', decisions[r.id], `Verdictul final pentru cererea #${r.id} a fost salvat.`)}>Emite verdict</button>
+                      </div>}
+                      {!['submitted', 'reviewed'].includes(r.status) && '—'}
+                    </td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+          <h4 style={{ marginTop: 28 }}>Jurnal audit ({logs.length})</h4>
+          {logs.length === 0 ? <p>Nu există evenimente de audit.</p> : <div style={{ maxHeight: 420, overflowY: 'auto' }}>
+            <table border="1" cellPadding="8" style={{ borderCollapse: 'collapse', width: '100%' }}>
+              <thead><tr style={{ background: '#f4f4f4' }}><th>Data</th><th>Cerere</th><th>Actor</th><th>Tranziție</th><th>Detalii</th></tr></thead>
+              <tbody>{logs.map((log) => <tr key={log.id}>
+                <td>{new Date(log.occurred_at).toLocaleString('ro-RO')}</td><td>{log.request_id ? `#${log.request_id}` : '—'}</td>
+                <td>{log.actor?.full_name || `#${log.actor_id}`} ({log.actor?.role || '—'})</td>
+                <td>{log.old_status || '—'} → {log.new_status || '—'}</td><td>{log.details}</td>
+              </tr>)}</tbody>
+            </table>
+          </div>}
+        </>
+      )}
     </div>
   );
 }

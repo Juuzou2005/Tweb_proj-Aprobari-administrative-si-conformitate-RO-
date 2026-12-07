@@ -11,8 +11,11 @@ const router = Router();
 // GET /api/audit (Lista completă a evenimentelor — doar pentru admin)
 router.get('/', authenticateToken, requireRole('admin'), async (req, res, next) => {
   try {
-    // TODO (R): Returnează intrările din AuditLog ordonate descrescător după occurred_at, cu actorul inclus
-    res.status(501).json({ message: 'TODO (R): Jurnal general audit' });
+    const logs = await AuditLog.findAll({
+      include: [{ model: User, as: 'actor', attributes: ['id', 'full_name', 'role'] }],
+      order: [['occurred_at', 'DESC'], ['id', 'DESC']],
+    });
+    return res.status(200).json({ logs });
   } catch (err) {
     next(err);
   }
